@@ -45,9 +45,18 @@ La llave le permite al script lanzar el flujo y descargar el resultado. Solo sir
 
 ### Paso 3. Instala
 
-1. Regresa al **Editor**. En la barra de arriba, elige la función **`instalar`** y da clic en **Ejecutar**.
-2. Google pedirá permisos: **Revisar permisos** → elige tu cuenta → saldrá "Google no verificó esta app" (es normal: el script es tuyo) → **Configuración avanzada** → **Ir a Califica tu sitio (no seguro)** → **Permitir**.
-3. Al terminar, abajo en **Registro de ejecución** aparece la liga del formulario para compartir, la liga para editarlo y la de la hoja de registro.
+1. Regresa al **Editor**: en la columna de íconos de la izquierda (la misma donde está el engrane), es el ícono **`< >`**. Vuelves a ver el código que pegaste.
+2. Justo arriba del código hay una barra de botones, más o menos así:
+
+   ```text
+   ↶  ↷  💾   ▷ Ejecutar   ⟳ Depurar   instalar ▾   Registro de ejecución
+   ```
+
+   El recuadro con la flechita **▾** es una lista con las funciones del script. Ábrela y elige **`instalar`** (puede que ya esté elegida). Luego da clic en **▷ Ejecutar**.
+
+   Si en la lista no aparece `instalar`, el código no se guardó: pégalo de nuevo y guarda con el disquete 💾 (o Ctrl + S).
+3. Google pedirá permisos: **Revisar permisos** → elige tu cuenta → saldrá "Google no verificó esta app" (es normal: el script es tuyo) → **Configuración avanzada** → **Ir a Califica tu sitio (no seguro)** → **Permitir**.
+4. Al terminar, abajo del código se abre el **Registro de ejecución**. Ahí aparece la liga del formulario para compartir, la liga para editarlo y la de la hoja de registro.
 
 ### Paso 4. Prueba
 
