@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Arma el comentario de respuesta para el issue de una solicitud de calificación (Markdown).
 //
-// Variables: ESTADO (calificado | no-abre | error | invalida | en-espera), MOTIVO, CARPETA (con reporte.json),
-// ARTEFACTO_URL (descarga del PDF), RUN_URL (la ejecución en Actions).
+// Variables: ESTADO (calificado | no-abre | error | invalida | en-espera | limite | cupo), MOTIVO,
+// CARPETA (con reporte.json), ARTEFACTO_URL (descarga del PDF), RUN_URL (la ejecución en Actions),
+// LIMITE (calificaciones por persona) y RESTANTES (las que le quedan a quien abrió el issue).
 // Uso: node scripts/ci/comentario.mjs > comentario.md
 //
 // El texto de las mejoras lo escriben los agentes a partir del sitio, así que se escapa: sin ligas, imágenes,
@@ -47,6 +48,13 @@ function calificado() {
     L.push(`| ${c.area.toUpperCase()} ${c.numero} · ${escapar(c.nombre)} | ${p} |`);
   });
   L.push('', '</details>');
+  // Cuántas calificaciones le quedan a quien abrió el issue (vacío para el equipo y para las aprobadas a mano).
+  if (/^\d+$/.test(E.RESTANTES || '')) {
+    const n = Number(E.RESTANTES);
+    L.push('', n > 0
+      ? `¿Hiciste cambios? Abre una solicitud nueva para volver a calificar: te ${n === 1 ? 'queda 1 calificación' : `quedan ${n} calificaciones`}.`
+      : 'Esta fue tu última calificación disponible. Si necesitas otra, pídesela a un organizador.');
+  }
   return L.join('\n');
 }
 
@@ -55,6 +63,8 @@ const mensajes = {
   'no-abre': () => `### No pude abrir el sitio\n\n${escapar(E.MOTIVO) || 'El sitio no respondió.'}\n\nRevisa que la liga funcione en un navegador y abre una solicitud nueva.`,
   invalida: () => `### No pude usar esa liga\n\n${escapar(E.MOTIVO)}\n\nAbre una solicitud nueva con la dirección completa de tu sitio (por ejemplo \`https://tusitio.com\`).`,
   'en-espera': () => '### ¡Recibido!\n\nTu solicitud está en la fila. Un organizador la aprobará en breve y aquí mismo te dejaré tu calificación y el PDF.',
+  limite: () => `### Ya usaste tus calificaciones\n\nCada participante puede calificar su sitio hasta ${Number(E.LIMITE) || 3} veces, y ya llegaste a ese número. Si necesitas una más, pídesela a un organizador: puede aprobar esta misma solicitud y aquí te dejaré el resultado.`,
+  cupo: () => '### Se llenó el cupo de hoy\n\nHoy ya se calificaron muchos sitios y se alcanzó el tope del día. Tu solicitud queda en la fila: un organizador puede aprobarla, o puedes abrir una nueva mañana.',
   error: () => '### Algo falló al calificar tu sitio\n\nNo es por tu sitio: el proceso tuvo un error. Un organizador lo revisará y lo volverá a correr.',
 };
 

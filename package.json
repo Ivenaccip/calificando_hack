@@ -12,7 +12,8 @@
     "reporte": "node scripts/reporte.mjs",
     "lighthouse": "node scripts/lighthouse-csv.mjs",
     "pdf": "node scripts/pdf.mjs",
-    "build-artefacto": "node scripts/build-artefacto.mjs"
+    "build-artefacto": "node scripts/build-artefacto.mjs",
+    "test": "node --test scripts/ci/solicitud.test.mjs"
   },
   "dependencies": {
     "cheerio": "^1.0.0",

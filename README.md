@@ -170,13 +170,31 @@ El flujo `.github/workflows/calificar.yml` corre la auditoría completa (los 20 
 - Secreto `ANTHROPIC_API_KEY` (obligatorio).
 - Variable `MODELO_CLAUDE` (opcional): fuerza un modelo para los cinco especialistas (`haiku`, `sonnet` u `opus`). Sin ella, cada uno usa el de su archivo en `.claude/agents/` (Sonnet los técnicos, Haiku contenido y confianza).
 - Variable `VERSION_CLAUDE_CODE` (opcional): fija la versión del CLI de Claude Code. Sin ella, usa la última.
+- Variables `LIMITE_POR_PERSONA` (3), `LIMITE_DIARIO` (50) y `REQUIERE_APROBACION` (opcionales): controlan quién puede calificar desde un issue. Ver "Quién puede calificar" abajo.
 
 **Dos formas de pedir una calificación:**
 1. **A mano:** *Actions → Calificar sitio → Run workflow*, con la liga y un nombre opcional. El PDF queda como archivo descargable de la ejecución (30 días) y el reporte se ve en el resumen.
-2. **Con un issue** del formulario *Calificar mi sitio*. Si lo abre alguien con acceso al repo, corre de inmediato. Si lo abre cualquier otra persona, el bot contesta que está en espera y corre cuando un organizador le pone la etiqueta `aprobado`. Al terminar comenta la calificación, lo primero que arreglaría y la liga al PDF, y le pone la etiqueta `calificado`.
+2. **Con un issue** del formulario *Calificar mi sitio*. Lo puede abrir **cualquier persona con cuenta de GitHub** (*Issues → New issue → Calificar mi sitio*) y corre de inmediato, sin que nadie lo apruebe. Al terminar, el bot comenta la calificación, lo primero que arreglaría y la liga al PDF, y le pone la etiqueta `calificado`.
+
+El botón *Run workflow* solo lo ve quien tiene permiso de escritura en el repo: GitHub no permite abrirlo al público. Por eso los participantes usan el formulario.
+
+**Quién puede calificar desde un issue** (cada calificación gasta la API key):
+
+| Quién | Qué pasa |
+| --- | --- |
+| Alguien del repo (dueño o colaborador) | Corre siempre. |
+| Cualquier otra persona | Corre sin aprobación hasta `LIMITE_POR_PERSONA` solicitudes (3). La siguiente recibe el aviso de que ya usó las suyas. |
+| Todos juntos | Si en las últimas 24 horas ya hubo `LIMITE_DIARIO` solicitudes (50), las siguientes quedan en la fila. |
+| Un organizador pone la etiqueta `aprobado` | Esa solicitud corre aunque rebase cualquier límite. |
+
+- Las ligas inválidas y los sitios que no abren **no gastan** el cupo de la persona (quedan con etiqueta `invalida` o `no-abre`). Las rechazadas por límite quedan con `limite` o `cupo`.
+- El orden de llegada decide: abrir varias solicitudes a la vez no deja pasar de más.
+- Para **cerrar el acceso libre** sin tocar código, crea la variable `REQUIERE_APROBACION` con valor `true`: todo lo que abra gente de fuera esperará la etiqueta `aprobado`. Para cambiar los límites, crea `LIMITE_POR_PERSONA` o `LIMITE_DIARIO`. Si cambias el límite por persona, actualiza también el texto del formulario (`.github/ISSUE_TEMPLATE/calificar-sitio.yml`), que dice "hasta 3 veces".
+- Gasto máximo con los valores por defecto: 50 calificaciones al día × ~$0.10 = **unos $5 USD diarios**.
+- Si la consulta de límites falla, la solicitud queda en espera en lugar de gastar.
 
 **Cómo funciona:**
-- `scripts/ci/solicitud.mjs` valida la liga y rechaza IPs, puertos raros y dominios que apuntan a redes internas.
+- `scripts/ci/solicitud.mjs` valida la liga (rechaza IPs, puertos raros y dominios que apuntan a redes internas) y decide si la solicitud corre, según los límites de arriba. Sus pruebas: `npm test`.
 - `scripts/auditar.mjs` mide.
 - `scripts/especialistas.mjs` corre los cinco especialistas en paralelo, un mensaje cada uno y sin herramientas (el mismo script que usa el agente principal).
 - `scripts/reporte.mjs` y `scripts/pdf.mjs` consolidan y generan el PDF.
@@ -186,7 +204,7 @@ El flujo `.github/workflows/calificar.yml` corre la auditoría completa (los 20 
 **Seguridad:**
 - El contenido de los sitios no es confiable.
 - Los especialistas no tienen ninguna herramienta: no leen ni escriben archivos, no tienen terminal ni red. Solo devuelven sus puntajes, y el script los valida antes de guardarlos.
-- La API key solo existe en el paso de los especialistas.
+- La medición (Chrome abriendo el sitio) corre en un trabajo aparte y **sin secretos**; la API key solo existe en otra máquina, en el paso de los especialistas, que recibe la evidencia como archivos.
 - Si la key aparece en cualquier resultado, no se publica nada.
 - El servidor bloquea la red de metadatos (169.254.0.0/16).
 - El texto que llega al comentario del issue se escapa: no puede meter ligas, imágenes ni menciones.

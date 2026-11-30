@@ -1,9 +1,13 @@
 # Califica un sitio con la rúbrica SEO + AEO completa (los 20 criterios, con Chrome y Lighthouse reales)
 # y entrega el PDF. Dos formas de pedirlo:
 #   1. A mano: Actions → "Calificar sitio" → Run workflow (liga y nombre opcional).
-#   2. Con un issue del formulario "Calificar mi sitio". Si lo abre alguien del repo corre de inmediato;
-#      si lo abre cualquier otra persona, espera a que un organizador le ponga la etiqueta "aprobado".
-# Necesita el secreto ANTHROPIC_API_KEY. Opcional: la variable MODELO_CLAUDE para forzar un modelo.
+#   2. Con un issue del formulario "Calificar mi sitio". Cualquier persona con cuenta de GitHub puede abrirlo
+#      y corre de inmediato, sin aprobación, dentro de dos límites: LIMITE_POR_PERSONA solicitudes por persona (3)
+#      y LIMITE_DIARIO en las últimas 24 horas (50). Pasado un límite, la solicitud espera a que un organizador
+#      le ponga la etiqueta "aprobado". Lo de alguien del repo y lo aprobado corre siempre.
+# Necesita el secreto ANTHROPIC_API_KEY. Variables opcionales (Settings → Secrets and variables → Actions → Variables):
+#   REQUIERE_APROBACION=true   todo lo que abra gente de fuera espera la etiqueta "aprobado" (cierra el acceso libre)
+#   LIMITE_POR_PERSONA, LIMITE_DIARIO   cambian los límites · MODELO_CLAUDE   fuerza un modelo
 name: Calificar sitio
 
 on:
@@ -31,12 +35,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      issues: read # para contar las solicitudes de cada persona y las del día
     outputs:
       ok: ${{ steps.leer.outputs.ok }}
       url: ${{ steps.leer.outputs.url }}
       nombre: ${{ steps.leer.outputs.nombre }}
       motivo: ${{ steps.leer.outputs.motivo }}
       confiable: ${{ steps.leer.outputs.confiable }}
+      estado: ${{ steps.leer.outputs.estado }}
+      limite: ${{ steps.leer.outputs.limite }}
+      restantes: ${{ steps.leer.outputs.restantes }}
       numero: ${{ steps.leer.outputs.numero }}
     steps:
       - uses: actions/checkout@v4
@@ -46,10 +54,14 @@ jobs:
         with:
           node-version: 22
       - id: leer
-        name: Validar liga y nombre
+        name: Validar liga, nombre y límites
         env:
           SOLICITUD_URL: ${{ inputs.url }}
           SOLICITUD_NOMBRE: ${{ inputs.nombre }}
+          GH_TOKEN: ${{ github.token }}
+          REQUIERE_APROBACION: ${{ vars.REQUIERE_APROBACION }}
+          LIMITE_POR_PERSONA: ${{ vars.LIMITE_POR_PERSONA }}
+          LIMITE_DIARIO: ${{ vars.LIMITE_DIARIO }}
         run: node scripts/ci/solicitud.mjs
 
   avisar:
@@ -69,37 +81,48 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Comentar
+      - name: Comentar y etiquetar
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           NUMERO: ${{ github.event.issue.number }}
-          ESTADO: ${{ needs.solicitud.outputs.ok != 'true' && 'invalida' || 'en-espera' }}
+          ESTADO: ${{ needs.solicitud.outputs.estado || (needs.solicitud.outputs.ok != 'true' && 'invalida' || 'en-espera') }}
           MOTIVO: ${{ needs.solicitud.outputs.motivo }}
+          LIMITE: ${{ needs.solicitud.outputs.limite }}
         run: |
           node scripts/ci/comentario.mjs > "$RUNNER_TEMP/comentario.md"
           gh issue comment "$NUMERO" --body-file "$RUNNER_TEMP/comentario.md"
+          # Lo que no se calificó lleva etiqueta para que no gaste el cupo de nadie.
+          # Las etiquetas que pone este token no disparan otra corrida.
+          etiquetar() {
+            gh label create "$1" --color "$2" --description "$3" --force >/dev/null 2>&1 || true
+            gh issue edit "$NUMERO" --add-label "$1" || true
+          }
+          case "$ESTADO" in
+            invalida) etiquetar invalida D93F0B "La liga no se pudo usar" ;;
+            limite)   etiquetar limite FBCA04 "La persona ya usó sus calificaciones" ;;
+            cupo)     etiquetar cupo FBCA04 "Se llenó el cupo del día" ;;
+          esac
+          # Que la etiqueta para aprobar a mano exista en el repo (sin --force: si ya existe, no se toca).
+          gh label create aprobado --color 0E8A16 --description "Un organizador aprueba la solicitud: se califica aunque rebase los límites" >/dev/null 2>&1 || true
 
-  calificar:
-    name: Calificar
+  # La medición abre el sitio en Chrome, así que corre en su propia máquina y SIN secretos: si una página
+  # lograra comprometerla, no hay API key que robar. La evidencia pasa al siguiente trabajo como archivos.
+  medir:
+    name: Medir el sitio
     needs: solicitud
     if: needs.solicitud.outputs.ok == 'true' && needs.solicitud.outputs.confiable == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # Una calificación a la vez por issue (o por ejecución manual).
-    concurrency:
-      group: calificar-${{ github.event.issue.number || github.run_id }}
-      cancel-in-progress: false
+    timeout-minutes: 15
     permissions:
       contents: read
     env:
       URL: ${{ needs.solicitud.outputs.url }}
-      NOMBRE: ${{ needs.solicitud.outputs.nombre }}
       CHROME_PATH: /usr/bin/google-chrome
     outputs:
-      estado: ${{ steps.final.outputs.estado }}
+      estado: ${{ steps.medir.outputs.estado }}
       motivo: ${{ steps.medir.outputs.motivo }}
-      artefacto: ${{ steps.subir.outputs.artifact-url }}
+      salida: ${{ steps.medir.outputs.salida }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,13 +131,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Instalar dependencias y Claude Code
-        env:
-          VERSION_CLAUDE_CODE: ${{ vars.VERSION_CLAUDE_CODE || 'latest' }}
+      - name: Instalar dependencias
         run: |
           npm ci --no-audit --no-fund
-          npm install -g "@anthropic-ai/claude-code@$VERSION_CLAUDE_CODE"
-          claude --version
           "$CHROME_PATH" --version || true
       - name: Bloquear el servicio de metadatos del servidor
         # Ningún sitio calificado (ni una redirección) debe poder asomarse a la red interna del servidor de GitHub.
@@ -140,28 +159,74 @@ jobs:
           if [ "$codigo" -ne 0 ] || [ -z "$salida" ]; then echo "::error::auditar.mjs terminó con código $codigo"; exit 1; fi
           echo "estado=medido" >> "$GITHUB_OUTPUT"
 
-      - name: Cinco especialistas en paralelo (un mensaje cada uno, sin herramientas)
+      - name: Pasar la evidencia al siguiente trabajo
         if: steps.medir.outputs.estado == 'medido'
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidencia-${{ github.run_id }}
+          path: ${{ steps.medir.outputs.salida }}/evidencia
+          retention-days: 1
+          if-no-files-found: error
+
+  calificar:
+    name: Calificar
+    needs: [solicitud, medir]
+    if: needs.medir.outputs.estado == 'medido'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Una calificación a la vez por issue (o por ejecución manual).
+    concurrency:
+      group: calificar-${{ github.event.issue.number || github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      URL: ${{ needs.solicitud.outputs.url }}
+      NOMBRE: ${{ needs.solicitud.outputs.nombre }}
+      SALIDA: ${{ needs.medir.outputs.salida }}
+      CHROME_PATH: /usr/bin/google-chrome
+    outputs:
+      estado: ${{ steps.final.outputs.estado }}
+      artefacto: ${{ steps.subir.outputs.artifact-url }}
+    steps:
+      - name: Revisar el nombre de la carpeta del reporte
+        # Viene del trabajo de medición: solo se acepta una carpeta simple dentro de reportes/.
+        run: |
+          if ! [[ "$SALIDA" =~ ^reportes/[A-Za-z0-9._-]+$ ]] || [[ "$SALIDA" == *..* ]]; then echo "::error::Carpeta de reporte inesperada"; exit 1; fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar dependencias y Claude Code
+        env:
+          VERSION_CLAUDE_CODE: ${{ vars.VERSION_CLAUDE_CODE || 'latest' }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm install -g "@anthropic-ai/claude-code@$VERSION_CLAUDE_CODE"
+          claude --version
+      - name: Recibir la evidencia
+        uses: actions/download-artifact@v4
+        with:
+          name: evidencia-${{ github.run_id }}
+          path: ${{ env.SALIDA }}/evidencia
+
+      - name: Cinco especialistas en paralelo (un mensaje cada uno, sin herramientas)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           MODELO_CLAUDE: ${{ vars.MODELO_CLAUDE }}
-          SALIDA: ${{ steps.medir.outputs.salida }}
         run: |
           node scripts/especialistas.mjs "$SALIDA" | tee "$RUNNER_TEMP/especialistas.log"
           { echo '<details><summary>Especialistas y costo</summary>'; echo; echo '```'; cat "$RUNNER_TEMP/especialistas.log"; echo '```'; echo; echo '</details>'; echo; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verificar que nada cambió fuera de la carpeta del reporte
-        if: steps.medir.outputs.estado == 'medido'
-        env:
-          SALIDA: ${{ steps.medir.outputs.salida }}
         run: |
           fuera=$(git status --porcelain --untracked-files=all | sed 's/^...//' | grep -v "^$SALIDA/" || true)
           if [ -n "$fuera" ]; then echo "::error::Cambios fuera de la carpeta del reporte:"; echo "$fuera"; exit 1; fi
 
       - name: Consolidar el reporte
-        if: steps.medir.outputs.estado == 'medido'
-        env:
-          SALIDA: ${{ steps.medir.outputs.salida }}
         run: |
           set +e
           node scripts/reporte.mjs "$SALIDA"
@@ -170,44 +235,36 @@ jobs:
           if [ "$codigo" -eq 3 ]; then echo "::warning::Calificación incompleta: hay criterios sin evaluar."; elif [ "$codigo" -ne 0 ]; then exit "$codigo"; fi
 
       - name: Revisar que la API key no aparezca en ningún resultado
-        if: steps.medir.outputs.estado == 'medido'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          SALIDA: ${{ steps.medir.outputs.salida }}
         run: |
           if [ -n "$ANTHROPIC_API_KEY" ] && grep -rqF -- "$ANTHROPIC_API_KEY" "$SALIDA"; then echo "::error::La API key apareció en los resultados. No se publica nada."; exit 1; fi
           if grep -rqE 'sk-ant-[A-Za-z0-9_-]{16,}' "$SALIDA/puntajes" "$SALIDA"/reporte.*; then echo "::error::Apareció algo con forma de API key en los resultados. No se publica nada."; exit 1; fi
 
       - name: Generar el PDF
-        if: steps.medir.outputs.estado == 'medido'
-        env:
-          SALIDA: ${{ steps.medir.outputs.salida }}
         run: |
           if [ -n "$NOMBRE" ]; then node scripts/pdf.mjs "$SALIDA" --para "$NOMBRE"; else node scripts/pdf.mjs "$SALIDA"; fi
           cat "$SALIDA/reporte.md" >> "$GITHUB_STEP_SUMMARY"
 
       - id: subir
         name: Guardar PDF y reporte
-        if: steps.medir.outputs.estado == 'medido'
         uses: actions/upload-artifact@v4
         with:
           name: calificacion-${{ github.run_id }}
           path: |
-            ${{ steps.medir.outputs.salida }}/reporte.pdf
-            ${{ steps.medir.outputs.salida }}/reporte.md
-            ${{ steps.medir.outputs.salida }}/reporte.json
+            ${{ env.SALIDA }}/reporte.pdf
+            ${{ env.SALIDA }}/reporte.md
+            ${{ env.SALIDA }}/reporte.json
           retention-days: 30
           if-no-files-found: error
 
       - id: final
         name: Estado final
-        env:
-          MEDIDO: ${{ steps.medir.outputs.estado }}
-        run: echo "estado=$([ "$MEDIDO" = medido ] && echo calificado || echo "$MEDIDO")" >> "$GITHUB_OUTPUT"
+        run: echo "estado=calificado" >> "$GITHUB_OUTPUT"
 
   responder:
     name: Responder en el issue
-    needs: [solicitud, calificar]
+    needs: [solicitud, medir, calificar]
     if: >-
       always() && github.event_name == 'issues' &&
       needs.solicitud.outputs.ok == 'true' && needs.solicitud.outputs.confiable == 'true'
@@ -223,7 +280,7 @@ jobs:
         with:
           node-version: 22
       - uses: actions/download-artifact@v4
-        if: needs.calificar.outputs.estado == 'calificado'
+        if: needs.calificar.result == 'success' && needs.calificar.outputs.estado == 'calificado'
         with:
           name: calificacion-${{ github.run_id }}
           path: resultado
@@ -232,15 +289,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           NUMERO: ${{ github.event.issue.number }}
-          ESTADO: ${{ needs.calificar.result == 'success' && needs.calificar.outputs.estado || 'error' }}
-          MOTIVO: ${{ needs.calificar.outputs.motivo }}
+          ESTADO: ${{ needs.medir.result != 'success' && 'error' || needs.medir.outputs.estado == 'no-abre' && 'no-abre' || needs.calificar.result == 'success' && needs.calificar.outputs.estado || 'error' }}
+          MOTIVO: ${{ needs.medir.outputs.motivo }}
           CARPETA: resultado
           ARTEFACTO_URL: ${{ needs.calificar.outputs.artefacto }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESTANTES: ${{ needs.solicitud.outputs.restantes }}
         run: |
           node scripts/ci/comentario.mjs > "$RUNNER_TEMP/comentario.md"
           gh issue comment "$NUMERO" --body-file "$RUNNER_TEMP/comentario.md"
-          if [ "$ESTADO" = calificado ]; then
-            gh label create calificado --color 0E8A16 --description "Ya tiene su calificación" --force >/dev/null 2>&1 || true
-            gh issue edit "$NUMERO" --add-label calificado || true
-          fi
+          etiquetar() {
+            gh label create "$1" --color "$2" --description "$3" --force >/dev/null 2>&1 || true
+            gh issue edit "$NUMERO" --add-label "$1" || true
+          }
+          case "$ESTADO" in
+            calificado) etiquetar calificado 0E8A16 "Ya tiene su calificación" ;;
+            no-abre)    etiquetar no-abre D93F0B "El sitio no abrió: no gasta cupo" ;;
+          esac

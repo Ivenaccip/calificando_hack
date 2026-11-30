@@ -8,7 +8,9 @@ body:
       value: |
         Cinco agentes revisan tu sitio con los 20 criterios de la rúbrica (título, encabezados, velocidad en el teléfono, datos estructurados, acceso para bots de IA y más) y te dejan aquí tu calificación con un PDF de mejoras concretas.
 
-        Tarda unos 5 minutos una vez aprobada la solicitud. Este repositorio es público: lo que escribas aquí lo puede ver cualquiera.
+        Solo envía el formulario: en unos 3 minutos aparece el resultado como comentario aquí mismo, sin que nadie tenga que aprobarlo. Puedes calificar tu sitio hasta 3 veces; si corriges algo y quieres volver a medir, abre una solicitud nueva.
+
+        Este repositorio es público: lo que escribas aquí, y tu resultado, lo puede ver cualquiera.
   - type: input
     id: url
     attributes:
