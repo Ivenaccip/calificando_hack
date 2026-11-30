@@ -5,6 +5,9 @@
 #      y corre de inmediato, sin aprobación, dentro de dos límites: LIMITE_POR_PERSONA solicitudes por persona (3)
 #      y LIMITE_DIARIO en las últimas 24 horas (50). Pasado un límite, la solicitud espera a que un organizador
 #      le ponga la etiqueta "aprobado". Lo de alguien del repo y lo aprobado corre siempre.
+#   3. Desde el formulario de Google (formulario/Codigo.gs): el script del formulario lanza este mismo flujo con
+#      un identificador en `solicitud`, recoge el artefacto `resultado-<id>` y le manda el PDF por correo a la persona.
+#      El correo nunca llega a GitHub. Sus límites (por correo y por día) se aplican en el script del formulario.
 # Necesita el secreto ANTHROPIC_API_KEY. Variables opcionales (Settings → Secrets and variables → Actions → Variables):
 #   REQUIERE_APROBACION=true   todo lo que abra gente de fuera espera la etiqueta "aprobado" (cierra el acceso libre)
 #   LIMITE_POR_PERSONA, LIMITE_DIARIO   cambian los límites · MODELO_CLAUDE   fuerza un modelo
@@ -18,6 +21,10 @@ on:
         required: true
       nombre:
         description: Nombre para la portada del PDF (opcional)
+        required: false
+        default: ''
+      solicitud:
+        description: Identificador que pone el formulario de Google (déjalo vacío si corres esto a mano)
         required: false
         default: ''
   issues:
@@ -46,6 +53,7 @@ jobs:
       limite: ${{ steps.leer.outputs.limite }}
       restantes: ${{ steps.leer.outputs.restantes }}
       numero: ${{ steps.leer.outputs.numero }}
+      solicitud: ${{ steps.leer.outputs.solicitud }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,6 +66,7 @@ jobs:
         env:
           SOLICITUD_URL: ${{ inputs.url }}
           SOLICITUD_NOMBRE: ${{ inputs.nombre }}
+          SOLICITUD_ID: ${{ inputs.solicitud }}
           GH_TOKEN: ${{ github.token }}
           REQUIERE_APROBACION: ${{ vars.REQUIERE_APROBACION }}
           LIMITE_POR_PERSONA: ${{ vars.LIMITE_POR_PERSONA }}
@@ -261,6 +270,43 @@ jobs:
       - id: final
         name: Estado final
         run: echo "estado=calificado" >> "$GITHUB_OUTPUT"
+
+  # Solo para lo que llega del formulario de Google: deja el resultado (datos + PDF) en un artefacto con el id de
+  # la solicitud. El script del formulario lo recoge y manda el correo. Corre aunque algo haya fallado antes.
+  resultado:
+    name: Resultado para el formulario
+    needs: [solicitud, medir, calificar]
+    if: always() && github.event_name == 'workflow_dispatch' && needs.solicitud.outputs.solicitud != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        if: needs.calificar.result == 'success'
+        with:
+          name: calificacion-${{ github.run_id }}
+          path: resultado
+      - name: Armar el resultado
+        env:
+          SOLICITUD: ${{ needs.solicitud.outputs.solicitud }}
+          ESTADO: ${{ needs.solicitud.outputs.ok != 'true' && 'invalida' || needs.medir.result != 'success' && 'error' || needs.medir.outputs.estado == 'no-abre' && 'no-abre' || needs.calificar.result == 'success' && 'calificado' || 'error' }}
+          MOTIVO: ${{ needs.solicitud.outputs.motivo || needs.medir.outputs.motivo }}
+          CARPETA: resultado
+        run: node scripts/ci/resultado.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resultado-${{ needs.solicitud.outputs.solicitud }}
+          path: |
+            resultado/estado.json
+            resultado/reporte.pdf
+          retention-days: 3
+          if-no-files-found: error
 
   responder:
     name: Responder en el issue

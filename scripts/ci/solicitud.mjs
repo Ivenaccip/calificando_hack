@@ -195,6 +195,9 @@ async function principal() {
   poner('confiable', decision.estado === 'calificar');
   poner('limite', limites.porPersona);
   poner('restantes', decision.restantes ?? '');
+  // Id que manda el formulario de Google para reconocer después su resultado. Solo letras, números y guiones.
+  const idSolicitud = String(process.env.SOLICITUD_ID || '').trim();
+  poner('solicitud', /^[A-Za-z0-9-]{8,64}$/.test(idSolicitud) ? idSolicitud : '');
 
   const lineas = Object.entries(salidas).map(([k, val]) => `${k}=${val}`).join('\n') + '\n';
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, lineas);
