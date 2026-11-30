@@ -212,6 +212,15 @@ El botón *Run workflow* solo lo ve quien tiene permiso de escritura en el repo:
 
 **Lo que no hace (todavía):** no guarda la fila en `calificaciones.csv` del repo. El historial de esas calificaciones vive en los `reporte.json` de cada ejecución.
 
+## Formulario de Google + correo (sin cuenta de GitHub)
+
+La forma más sencilla para los participantes: llenan un formulario de Google con su liga, su nombre y su correo, y en unos minutos reciben la calificación con el PDF adjunto.
+
+- El script [`formulario/Codigo.gs`](formulario/Codigo.gs) se instala en tu cuenta de Google. Crea el formulario y una hoja de registro, lanza el flujo de GitHub por cada respuesta, recoge el resultado y manda el correo desde tu Gmail.
+- En el flujo, el trabajo `resultado` deja un artefacto `resultado-<id>` con los datos (`scripts/ci/resultado.mjs`) y el PDF para que el script lo recoja.
+- El correo de la persona nunca llega a GitHub. Los límites (3 por correo, 50 al día) se aplican en el script.
+- Instalación paso a paso: [`formulario/README.md`](formulario/README.md).
+
 ## Ajustar la rúbrica
 
 - Cambiar el texto o el orden de un criterio: `rubrica/rubrica.json`.
